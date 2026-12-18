@@ -1,0 +1,9 @@
+# Template only. Generate a real Secret with ./scripts/render-k8s-secret.
+# Do not fill real values into this tracked file.
+apiVersion: v1
+kind: Secret
+metadata:
+  name: video-saver-env
+  namespace: video-saver
+type: Opaque
+stringData: {}

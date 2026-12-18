@@ -1,27 +1,37 @@
--include .env
-export
-
 IMAGE     ?= registry.gitlab.com/liuzuocai/video-saver
-TAG       ?= latest
-NAMESPACE ?= video-saver
+TAG       ?=
+CLUSTER   ?=
+ENV_FILE  ?= .env
 
-build:
-	docker build --platform linux/amd64 -t $(IMAGE):$(TAG) .
+.PHONY: check-context check-tag build push run k8s-secret-yaml k8s-secret k8s-deploy deploy
 
-push:
-	docker push $(IMAGE):$(TAG)
+check-context:
+	@test -n "$(CLUSTER)" || { echo 'Set CLUSTER to the target kubectl context.' >&2; exit 1; }
 
-run:
-	docker run -p 8080:8080 --env-file .env $(IMAGE):$(TAG)
+check-tag:
+	@test -n "$(TAG)" && test "$(TAG)" != latest || { echo 'Set TAG to a unique release tag (not latest).' >&2; exit 1; }
 
-k8s-secret:
-	kubectl --context $(CLUSTER) -n $(NAMESPACE) create secret generic video-saver-env \
-		--from-env-file=.env --dry-run=client -o yaml \
-		| kubectl --context $(CLUSTER) apply -f -
+build: check-tag
+	docker build --platform linux/amd64 -t "$(IMAGE):$(TAG)" .
 
-k8s-deploy:
-	kubectl --context $(CLUSTER) apply -f k8s/
+push: check-tag
+	docker push "$(IMAGE):$(TAG)"
 
-deploy: build push k8s-secret k8s-deploy
+run: check-tag
+	docker run --rm -p 127.0.0.1:8080:8080 --env-file "$(ENV_FILE)" "$(IMAGE):$(TAG)"
 
-.PHONY: build push run k8s-secret k8s-deploy deploy
+k8s-secret-yaml:
+	@./scripts/render-k8s-secret "$(ENV_FILE)"
+
+k8s-secret: check-context k8s-secret-yaml
+	kubectl --context "$(CLUSTER)" -n video-saver apply --server-side --field-manager=video-saver-secret -f .secrets/video-saver-env.yaml
+
+k8s-deploy: check-context check-tag
+	kubectl set image --local -f k8s/deployment.yaml "video-saver=$(IMAGE):$(TAG)" -o yaml \
+		| kubectl --context "$(CLUSTER)" -n video-saver apply -f -
+	kubectl --context "$(CLUSTER)" -n video-saver rollout status deployment/video-saver --timeout=120s
+
+deploy: check-context check-tag
+	$(MAKE) build
+	$(MAKE) push
+	$(MAKE) k8s-deploy

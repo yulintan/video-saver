@@ -1,0 +1,16 @@
+FROM --platform=$BUILDPLATFORM golang:1.24-alpine AS builder
+ARG TARGETARCH
+WORKDIR /src
+COPY go.mod *.go ./
+RUN GOOS=linux GOARCH=$TARGETARCH CGO_ENABLED=0 go build -trimpath -ldflags="-s -w" -o /out/video-saver .
+
+FROM mcr.microsoft.com/playwright:v1.66.1-noble
+WORKDIR /app
+COPY local-snapany/package*.json /app/local-snapany/
+RUN npm ci --prefix /app/local-snapany --ignore-scripts --no-audit --no-fund
+COPY local-snapany/download.cjs /app/local-snapany/
+COPY --from=builder /out/video-saver /app/video-saver
+ENV VIDEO_SAVER_CHROMIUM_CHANNEL=chromium LISTEN_ADDR=:18766 VIDEO_SAVER_WECHAT_ORIGIN=https://video-saver.yulin.ca
+USER pwuser
+ENTRYPOINT ["/app/video-saver"]
+CMD ["--snapany-private"]

@@ -9,3 +9,9 @@ k8s/
 miniprogram/
 README.md
 *.sh
+
+.env.*
+**/node_modules
+HANDOFF.md
+
+.secrets/

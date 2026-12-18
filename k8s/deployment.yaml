@@ -15,11 +15,25 @@ spec:
     spec:
       containers:
         - name: video-saver
-          image: registry.gitlab.com/liuzuocai/video-saver:latest
+          image: registry.gitlab.com/liuzuocai/video-saver@sha256:c401d63b63e3232749179479e7e9f997bf4b84be7665694c7568f9b266213506
           imagePullPolicy: Always
+          env:
+            - name: VIDEO_SAVER_PUBLIC
+              value: "1"
+            - name: HOST
+              value: https://video-saver.yulin.ca
+            - name: LISTEN_ADDR
+              value: ":8080"
           envFrom:
             - secretRef:
                 name: video-saver-env
+                optional: true
+          readinessProbe:
+            httpGet:
+              path: /healthz
+              port: 8080
+            periodSeconds: 5
+            timeoutSeconds: 2
           resources:
             requests:
               memory: 64Mi

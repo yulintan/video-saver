@@ -12,3 +12,8 @@ project.private.config.json
 
 # claude
 .claude/
+
+/local-snapany/node_modules/
+
+# Rendered Kubernetes Secrets (contain real credentials)
+/.secrets/

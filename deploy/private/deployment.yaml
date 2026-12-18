@@ -1,0 +1,87 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: video-saver-wechat-private
+  namespace: video-saver
+spec:
+  # Experimental: enable only on a runtime verified to support Chromium sandboxing.
+  replicas: 0
+  selector:
+    matchLabels:
+      app: video-saver-wechat-private
+  template:
+    metadata:
+      labels:
+        app: video-saver-wechat-private
+    spec:
+      automountServiceAccountToken: false
+      securityContext:
+        fsGroup: 1000
+      initContainers:
+        - name: app-files
+          image: registry.gitlab.com/liuzuocai/video-saver@sha256:1bbe9f3a280243ee079c1d94eef3bf11dd1f76de32c7852431d6e2d5ae832e88
+          command: ["/bin/sh", "-ec", "cp -R /bundle/. /app/"]
+          volumeMounts:
+            - name: app
+              mountPath: /app
+          securityContext:
+            runAsNonRoot: true
+            runAsUser: 1000
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop: ["ALL"]
+            seccompProfile:
+              type: RuntimeDefault
+      volumes:
+        - name: app
+          emptyDir: {}
+      containers:
+        - name: video-saver
+          image: mcr.microsoft.com/playwright@sha256:6e4815b5ff11cda4a541946976a4d75be8ad3aa034198628327e1e251067d79e
+          command: ["/app/video-saver", "--snapany-private"]
+          workingDir: /app
+          volumeMounts:
+            - name: app
+              mountPath: /app
+              readOnly: true
+          imagePullPolicy: IfNotPresent
+          env:
+            - name: HOME
+              value: /home/pwuser
+            - name: VIDEO_SAVER_CHROMIUM_CHANNEL
+              value: chromium
+            - name: LISTEN_ADDR
+              value: ":18766"
+            - name: VIDEO_SAVER_WECHAT_ORIGIN
+              value: https://video-saver.yulin.ca
+            - name: VIDEO_SAVER_WECHAT_SHA256
+              valueFrom:
+                secretKeyRef:
+                  name: video-saver-wechat-private
+                  key: password-sha256
+          ports:
+            - containerPort: 18766
+              name: http
+          resources:
+            requests:
+              cpu: 100m
+              memory: 192Mi
+            limits:
+              cpu: "1"
+              memory: 768Mi
+          securityContext:
+            runAsNonRoot: true
+            runAsUser: 1000
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop: ["ALL"]
+            seccompProfile:
+              type: RuntimeDefault
+          readinessProbe:
+            httpGet:
+              path: /healthz
+              port: http
+            periodSeconds: 7
+            timeoutSeconds: 3
+      imagePullSecrets:
+        - name: regcred
