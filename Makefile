@@ -35,3 +35,7 @@ deploy: check-context check-tag
 	$(MAKE) build
 	$(MAKE) push
 	$(MAKE) k8s-deploy
+
+.PHONY: mcp
+mcp:
+	go -C mcp build -trimpath -o "$(CURDIR)/bin/video-saver-mcp" .

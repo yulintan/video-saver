@@ -17,3 +17,6 @@ project.private.config.json
 
 # Rendered Kubernetes Secrets (contain real credentials)
 /.secrets/
+
+# Local MCP binary
+/bin/video-saver-mcp
