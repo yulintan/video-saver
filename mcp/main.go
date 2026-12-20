@@ -13,7 +13,6 @@ import (
 	"net/http"
 	"net/url"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"regexp"
 	"strings"
@@ -220,21 +219,7 @@ func (b *bridge) download(ctx context.Context, share, dest string) (savedVideo, 
 		}
 		ctx, cancel := context.WithTimeout(ctx, 5*time.Minute)
 		defer cancel()
-		cmd := exec.CommandContext(ctx, "yt-dlp", "--ignore-config", "--no-playlist", "--match-filter", "!is_live", "-f", "best[ext=mp4][protocol=https]", "-o", "-", "--", raw)
-		stream, err := cmd.StdoutPipe()
-		if err != nil {
-			return savedVideo{}, err
-		}
-		if err := cmd.Start(); err != nil {
-			return savedVideo{}, fmt.Errorf("cannot start yt-dlp; install it on the MCP server PATH: %w", err)
-		}
-		out, saveErr := saveMP4(stream, -1, dest, path, platform, cmd.Wait)
-		if saveErr != nil {
-			cancel()
-			stream.Close()
-			cmd.Wait()
-		}
-		return out, saveErr
+		return downloadLocal(ctx, raw, dest, path, platform)
 	}
 	req, err := http.NewRequestWithContext(ctx, "GET", result.DownloadURL, nil)
 	if err != nil {
@@ -248,10 +233,10 @@ func (b *bridge) download(ctx context.Context, share, dest string) (savedVideo, 
 	if resp.StatusCode != http.StatusOK || resp.ContentLength > maxDownload {
 		return savedVideo{}, errors.New("video is unavailable or exceeds the 512 MiB download limit")
 	}
-	return saveMP4(resp.Body, resp.ContentLength, dest, path, platform, nil)
+	return saveMP4(resp.Body, resp.ContentLength, dest, path, platform)
 }
 
-func saveMP4(stream io.Reader, length int64, dest, path, platform string, finish func() error) (savedVideo, error) {
+func saveMP4(stream io.Reader, length int64, dest, path, platform string) (savedVideo, error) {
 	header := make([]byte, 12)
 	if _, err := io.ReadFull(stream, header); err != nil || string(header[4:8]) != "ftyp" {
 		return savedVideo{}, errors.New("the download did not return an MP4 file")
@@ -270,11 +255,6 @@ func saveMP4(stream io.Reader, length int64, dest, path, platform string, finish
 	if err != nil || size > maxDownload || (length >= 0 && length != size) {
 		return savedVideo{}, errors.New("incomplete video or download limit exceeded")
 	}
-	if finish != nil {
-		if err := finish(); err != nil {
-			return savedVideo{}, fmt.Errorf("downloader failed: %w", err)
-		}
-	}
 	if err := f.Close(); err != nil {
 		return savedVideo{}, err
 	}
@@ -288,7 +268,7 @@ func saveMP4(stream io.Reader, length int64, dest, path, platform string, finish
 }
 
 func (b *bridge) server(dest string) *mcp.Server {
-	server := mcp.NewServer(&mcp.Implementation{Name: "video-saver", Version: "1.0.0"}, nil)
+	server := mcp.NewServer(&mcp.Implementation{Name: "video-saver", Version: version}, nil)
 	mcp.AddTool(server, &mcp.Tool{
 		Name:        "resolve_video",
 		Description: "Return a downloadable MP4 URL from a Douyin, Xiaohongshu or WeChat Channels share link. Use only for videos the user is authorized to save. This tool does not store a file.",
@@ -307,7 +287,24 @@ func (b *bridge) server(dest string) *mcp.Server {
 	return server
 }
 
+var version = "dev"
+
 func main() {
+	if len(os.Args) > 1 {
+		switch os.Args[1] {
+		case "--version":
+			fmt.Println(version)
+		case "--doctor":
+			if !doctor(os.Stdout) {
+				os.Exit(1)
+			}
+		default:
+			fmt.Fprintln(os.Stderr, "Usage: video-saver-mcp [--version | --doctor]")
+			os.Exit(2)
+		}
+		return
+	}
+
 	api := os.Getenv("VIDEO_SAVER_MCP_BACKEND")
 	if api == "" {
 		api = "https://video-saver.yulin.ca"
