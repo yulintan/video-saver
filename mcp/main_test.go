@@ -7,6 +7,8 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"path/filepath"
+	"runtime"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -89,5 +91,36 @@ func TestMCPInputAndOrigin(t *testing.T) {
 	}
 	if _, err := newBridge("http://192.0.2.1", "https://example.org"); err == nil {
 		t.Fatal("accepted insecure remote backend")
+	}
+}
+
+func TestPlatformDownloads(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("fixture uses a POSIX shell")
+	}
+	bin := t.TempDir()
+	script := `#!/bin/sh
+for arg do last=$arg; done
+case "$last" in
+https://youtu.be/abc123|https://vm.tiktok.com/abc123/) printf '0000ftypisomtest';;
+*) exit 1;;
+esac
+`
+	if err := os.WriteFile(filepath.Join(bin, "yt-dlp"), []byte(script), 0700); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", bin)
+	b, err := newBridge("https://example.invalid", "https://example.invalid")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for platform, raw := range map[string]string{"youtube": "分享 https://youtu.be/abc123", "tiktok": "分享 https://vm.tiktok.com/abc123/"} {
+		dest := t.TempDir()
+		for i := range 2 {
+			got, err := b.download(context.Background(), raw, dest)
+			if err != nil || got.Platform != platform || got.Bytes != 16 || got.Reused != (i == 1) {
+				t.Fatalf("%s: %+v %v", platform, got, err)
+			}
+		}
 	}
 }
