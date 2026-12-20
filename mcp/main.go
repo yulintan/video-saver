@@ -13,6 +13,7 @@ import (
 	"net/http"
 	"net/url"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"regexp"
 	"strings"
@@ -29,7 +30,7 @@ var sharePatterns = []*regexp.Regexp{
 }
 
 type input struct {
-	ShareURL string `json:"share_url" jsonschema:"A Douyin, Xiaohongshu or WeChat Channels video share link, or share text containing it."`
+	ShareURL string `json:"share_url" jsonschema:"A supported video share link, or share text containing it."`
 }
 
 type output struct {
@@ -81,11 +82,30 @@ func (b *bridge) allow(now time.Time) bool {
 	return true
 }
 
+var localLinks = []*regexp.Regexp{
+	regexp.MustCompile(`https://(?:(?:www\.|m\.)?youtube\.com/(?:watch\?[^\s"'<>()，。；、]+|shorts/[A-Za-z0-9_-]+)|youtu\.be/[A-Za-z0-9_-]+)`),
+	regexp.MustCompile(`https://(?:(?:www\.|m\.)?tiktok\.com/(?:@[\w.-]+/video/[0-9]+|t/[A-Za-z0-9]+/?)|(?:vm|vt)\.tiktok\.com/[A-Za-z0-9]+/?)`),
+}
+
+func localPlatform(raw string) string {
+	u, err := url.Parse(raw)
+	if err != nil {
+		return ""
+	}
+	switch u.Hostname() {
+	case "www.youtube.com", "youtube.com", "m.youtube.com", "youtu.be":
+		return "youtube"
+	case "www.tiktok.com", "m.tiktok.com", "tiktok.com", "vm.tiktok.com", "vt.tiktok.com":
+		return "tiktok"
+	}
+	return ""
+}
+
 func normalizedShare(s string) string {
 	if len(s) > 4096 {
 		return ""
 	}
-	for _, re := range sharePatterns {
+	for _, re := range append(localLinks, sharePatterns...) {
 		if raw := re.FindString(s); raw != "" {
 			u, e := url.Parse(strings.TrimRight(raw, ".,;!"))
 			if e != nil || u.Host == "" || u.User != nil {
@@ -101,6 +121,9 @@ func normalizedShare(s string) string {
 
 func (b *bridge) resolve(ctx context.Context, raw string) (output, error) {
 	u := normalizedShare(raw)
+	if localPlatform(u) != "" {
+		return output{}, errors.New("Use download_video for YouTube and TikTok links.")
+	}
 	if u == "" {
 		return output{}, errors.New("Use a Douyin, Xiaohongshu, or WeChat Channels video share link.")
 	}
@@ -161,22 +184,57 @@ type savedVideo struct {
 }
 
 func (b *bridge) download(ctx context.Context, share, dest string) (savedVideo, error) {
-	result, err := b.resolve(ctx, share)
-	if err != nil {
-		return savedVideo{}, err
+	raw := normalizedShare(share)
+	platform := localPlatform(raw)
+	var result output
+	if platform == "" {
+		var err error
+		result, err = b.resolve(ctx, share)
+		if err != nil {
+			return savedVideo{}, err
+		}
+		platform = result.Platform
 	}
 	if err := os.MkdirAll(dest, 0700); err != nil {
 		return savedVideo{}, fmt.Errorf("cannot create the configured download directory: %w", err)
 	}
-	digest := sha256.Sum256([]byte(normalizedShare(share)))
-	path := filepath.Join(dest, result.Platform+"-"+hex.EncodeToString(digest[:6])+".mp4")
+	digest := sha256.Sum256([]byte(raw))
+	path := filepath.Join(dest, platform+"-"+hex.EncodeToString(digest[:6])+".mp4")
 	if st, err := os.Lstat(path); err == nil {
 		if !st.Mode().IsRegular() || st.Size() < 12 {
 			return savedVideo{}, errors.New("download destination already exists and is not a usable file")
 		}
-		return savedVideo{Platform: result.Platform, FilePath: path, Bytes: st.Size(), Reused: true}, nil
+		return savedVideo{Platform: platform, FilePath: path, Bytes: st.Size(), Reused: true}, nil
 	} else if !errors.Is(err, os.ErrNotExist) {
 		return savedVideo{}, err
+	}
+	if platform == "youtube" || platform == "tiktok" {
+		select {
+		case b.inFlight <- struct{}{}:
+			defer func() { <-b.inFlight }()
+		default:
+			return savedVideo{}, errors.New("Video Saver is busy. Try again shortly.")
+		}
+		if !b.allow(time.Now()) {
+			return savedVideo{}, errors.New("Video Saver rate limit reached")
+		}
+		ctx, cancel := context.WithTimeout(ctx, 5*time.Minute)
+		defer cancel()
+		cmd := exec.CommandContext(ctx, "yt-dlp", "--ignore-config", "--no-playlist", "--match-filter", "!is_live", "-f", "best[ext=mp4][protocol=https]", "-o", "-", "--", raw)
+		stream, err := cmd.StdoutPipe()
+		if err != nil {
+			return savedVideo{}, err
+		}
+		if err := cmd.Start(); err != nil {
+			return savedVideo{}, fmt.Errorf("cannot start yt-dlp; install it on the MCP server PATH: %w", err)
+		}
+		out, saveErr := saveMP4(stream, -1, dest, path, platform, cmd.Wait)
+		if saveErr != nil {
+			cancel()
+			stream.Close()
+			cmd.Wait()
+		}
+		return out, saveErr
 	}
 	req, err := http.NewRequestWithContext(ctx, "GET", result.DownloadURL, nil)
 	if err != nil {
@@ -190,8 +248,12 @@ func (b *bridge) download(ctx context.Context, share, dest string) (savedVideo, 
 	if resp.StatusCode != http.StatusOK || resp.ContentLength > maxDownload {
 		return savedVideo{}, errors.New("video is unavailable or exceeds the 512 MiB download limit")
 	}
+	return saveMP4(resp.Body, resp.ContentLength, dest, path, platform, nil)
+}
+
+func saveMP4(stream io.Reader, length int64, dest, path, platform string, finish func() error) (savedVideo, error) {
 	header := make([]byte, 12)
-	if _, err := io.ReadFull(resp.Body, header); err != nil || string(header[4:8]) != "ftyp" {
+	if _, err := io.ReadFull(stream, header); err != nil || string(header[4:8]) != "ftyp" {
 		return savedVideo{}, errors.New("the download did not return an MP4 file")
 	}
 	f, err := os.CreateTemp(dest, ".video-saver-*.part")
@@ -203,21 +265,26 @@ func (b *bridge) download(ctx context.Context, share, dest string) (savedVideo, 
 	if _, err := f.Write(header); err != nil {
 		return savedVideo{}, err
 	}
-	n, err := io.Copy(f, io.LimitReader(resp.Body, maxDownload-int64(len(header))+1))
+	n, err := io.Copy(f, io.LimitReader(stream, maxDownload-int64(len(header))+1))
 	size := n + int64(len(header))
-	if err != nil || size > maxDownload || (resp.ContentLength >= 0 && resp.ContentLength != size) {
+	if err != nil || size > maxDownload || (length >= 0 && length != size) {
 		return savedVideo{}, errors.New("incomplete video or download limit exceeded")
+	}
+	if finish != nil {
+		if err := finish(); err != nil {
+			return savedVideo{}, fmt.Errorf("downloader failed: %w", err)
+		}
 	}
 	if err := f.Close(); err != nil {
 		return savedVideo{}, err
 	}
 	if err := os.Link(f.Name(), path); err != nil {
 		if st, e := os.Lstat(path); errors.Is(err, os.ErrExist) && e == nil && st.Mode().IsRegular() && st.Size() >= 12 {
-			return savedVideo{Platform: result.Platform, FilePath: path, Bytes: st.Size(), Reused: true}, nil
+			return savedVideo{Platform: platform, FilePath: path, Bytes: st.Size(), Reused: true}, nil
 		}
 		return savedVideo{}, err
 	}
-	return savedVideo{Platform: result.Platform, FilePath: path, Bytes: size}, nil
+	return savedVideo{Platform: platform, FilePath: path, Bytes: size}, nil
 }
 
 func (b *bridge) server(dest string) *mcp.Server {
@@ -232,7 +299,7 @@ func (b *bridge) server(dest string) *mcp.Server {
 	})
 	mcp.AddTool(server, &mcp.Tool{
 		Name:        "download_video",
-		Description: "Download an authorized video from a Douyin, Xiaohongshu or WeChat Channels share link to the configured local Downloads directory. Maximum 512 MiB. Existing files are never overwritten.",
+		Description: "Download an authorized video from a YouTube, TikTok, Douyin, Xiaohongshu or WeChat Channels share link to the configured local Downloads directory. Maximum 512 MiB. Existing files are never overwritten.",
 	}, func(ctx context.Context, _ *mcp.CallToolRequest, in input) (*mcp.CallToolResult, savedVideo, error) {
 		out, err := b.download(ctx, in.ShareURL, dest)
 		return nil, out, err
