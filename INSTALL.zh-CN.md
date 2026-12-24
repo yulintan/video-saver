@@ -16,7 +16,7 @@
    | Windows | 用 `winget install --exact --source winget --id <ID>`，依次使用缺少的 `yt-dlp.yt-dlp`、`Gyan.FFmpeg`、`DenoLand.Deno`。 |
    | Linux | 从发行版包管理器安装 FFmpeg（包含 ffprobe）；用 [yt-dlp 官方安装指引](https://github.com/yt-dlp/yt-dlp/wiki/Installation) 选择与架构匹配、含 YouTube JS 组件的包或官方可执行文件，用 [Deno 官方安装指引](https://docs.deno.com/runtime/getting_started/installation/) 安装 Deno。用户级二进制可放 `~/.local/bin`。有可用的 Linuxbrew 时，同样可安装三个公式。 |
 
-   Deno 仅用于 YouTube。抖音、小红书和微信视频号不需要这些依赖。没有相应包管理器时，Agent 应先问用户是否同意补装，或完成无需依赖的三个平台。
+   Deno 仅用于 YouTube。红果公开片段、抖音、小红书和微信视频号不需要这些依赖。没有相应包管理器时，Agent 应先问用户是否同意补装，或完成无需依赖的四个平台。
 4. 用实际绝对路径运行 `video-saver-mcp --version` 和 `video-saver-mcp --doctor`。后者应列出依赖的实际路径；缺失时补齐后再检查，不需要改用户的全局 PATH。旧 Release 不支持这些检查命令，不要把它当成已通过验证的新版本。
 5. 如果浏览器下载的版本被 macOS 拦截，保留系统保护。核对来源和校验值后，由用户决定是否通过 [Apple 的单个应用批准流程](https://support.apple.com/102445) 放行。不要关闭 Gatekeeper，也不要移除隔离标记。当前未提供 Apple 公证安装包。
 

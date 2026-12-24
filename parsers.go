@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"context"
 	"encoding/base64"
 	"encoding/json"
 	"fmt"
@@ -11,6 +12,7 @@ import (
 	"regexp"
 	"strings"
 	"time"
+	"video-saver/hongguo"
 )
 
 // --- Platform detection ---
@@ -23,6 +25,15 @@ var (
 // resolveAny detects the platform from the pasted text and returns a
 // playable proxy URL path (relative), or an error.
 func resolveAny(text string) (string, string, error) {
+	if m := hongguo.Share.FindString(text); m != "" {
+		ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+		defer cancel()
+		clip, err := hongguo.Resolve(ctx, http.DefaultClient, m)
+		if err != nil {
+			return "", "hongguo", err
+		}
+		return "/proxy?u=" + base64.RawURLEncoding.EncodeToString([]byte(clip)) + "&ref=hongguo", "hongguo", nil
+	}
 	if m := reDouyin.FindString(text); m != "" {
 		uri, err := extractVideoURI(m)
 		if err != nil {
@@ -48,7 +59,7 @@ func resolveAny(text string) (string, string, error) {
 		}
 		return "/proxy?u=" + base64.RawURLEncoding.EncodeToString([]byte(videoURL)) + "&ref=wechat", "wechat", nil
 	}
-	return "", "", fmt.Errorf("no supported URL found (douyin / xiaohongshu / wechat channels)")
+	return "", "", fmt.Errorf("no supported URL found (douyin / xiaohongshu / wechat channels / hongguo)")
 }
 
 func fetchPage(pageURL, ua string) ([]byte, string, error) {
@@ -339,7 +350,10 @@ func handleProxy(w http.ResponseWriter, r *http.Request) {
 	if isXHS {
 		hostOK = allowedXHSMedia(u)
 	}
-	if publicRelease() && !isXHS {
+	isHG := r.URL.Query().Get("ref") == "hongguo"
+	if isHG {
+		hostOK = hongguo.Allowed(u)
+	} else if publicRelease() && !isXHS {
 		hostOK = false
 	}
 	if !hostOK {
@@ -367,9 +381,12 @@ func handleProxy(w http.ResponseWriter, r *http.Request) {
 	if isXHS {
 		client = xhsMediaClient
 	}
+	if isHG {
+		client = &http.Client{Timeout: 3 * time.Minute, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
+	}
 	resp, err := client.Do(req)
 	if err != nil {
-		http.Error(w, err.Error(), http.StatusBadGateway)
+		http.Error(w, "video source unavailable", http.StatusBadGateway)
 		return
 	}
 	defer resp.Body.Close()
@@ -377,7 +394,7 @@ func handleProxy(w http.ResponseWriter, r *http.Request) {
 	if publicRelease() {
 		ct := strings.ToLower(strings.SplitN(resp.Header.Get("Content-Type"), ";", 2)[0])
 		if (resp.StatusCode != 200 && resp.StatusCode != 206) || (ct != "video/mp4" && ct != "application/octet-stream") {
-			http.Error(w, "小红书视频源不可用", http.StatusBadGateway)
+			http.Error(w, "视频源不可用", http.StatusBadGateway)
 			return
 		}
 		w.Header().Set("X-Content-Type-Options", "nosniff")

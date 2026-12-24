@@ -16,7 +16,7 @@ Send your agent “Install this tool for me: https://github.com/yulintan/video-s
    | Windows | Use `winget install --exact --source winget --id <ID>` for the missing packages: `yt-dlp.yt-dlp`, `Gyan.FFmpeg`, and `DenoLand.Deno`. |
    | Linux | Install FFmpeg (including ffprobe) with the distribution's package manager. Use the official [yt-dlp installation guide](https://github.com/yt-dlp/yt-dlp/wiki/Installation) for a package or executable that includes the YouTube JavaScript components, and the official [Deno installation guide](https://docs.deno.com/runtime/getting_started/installation/) for Deno. User binaries can go in `~/.local/bin`. Linuxbrew is also an option where available. |
 
-   Only YouTube needs Deno. Douyin, Xiaohongshu, and WeChat Channels need none of these dependencies. If a package manager itself needs installing, ask the user first or set up the platforms that do not need it.
+   Only YouTube needs Deno. Hongguo public clips, Douyin, Xiaohongshu, and WeChat Channels need none of these dependencies. If a package manager itself needs installing, ask the user first or set up the platforms that do not need it.
 4. Run the actual executable with `--version` and `--doctor`. The second command prints which dependencies it can find and run. Fix missing dependencies before marking YouTube or TikTok ready; do not change the user's global PATH. Older releases do not support these checks.
 5. If macOS blocks a browser-downloaded copy, verify its source and checksum, then let the user decide whether to use [Apple's approval steps](https://support.apple.com/102445). Do not disable Gatekeeper or remove quarantine metadata. These releases are not notarized.
 

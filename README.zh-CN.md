@@ -10,6 +10,6 @@
 
 > 帮我下载这个视频：<视频链接>
 
-支持抖音、小红书、微信视频号、YouTube 和 TikTok。
+支持抖音、小红书、微信视频号、YouTube、TikTok 和红果短剧。红果仅支持 novelquickapp.com/s/ 分享页公开片段，不支持全集。
 
 [Agent 安装指引与手动安装](INSTALL.zh-CN.md)

@@ -18,11 +18,13 @@ import (
 	"strings"
 	"sync"
 	"time"
+	"video-saver/hongguo"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 )
 
 var sharePatterns = []*regexp.Regexp{
+	hongguo.Share,
 	regexp.MustCompile(`https://v\.douyin\.com/[a-zA-Z0-9_-]+/?`),
 	regexp.MustCompile(`https?://(?:www\.)?(?:xhslink\.com|xiaohongshu\.com)/[^\s"'<>()，。；、]+`),
 	regexp.MustCompile(`https://weixin\.qq\.com/sph/[a-zA-Z0-9]+/?`),
@@ -33,8 +35,8 @@ type input struct {
 }
 
 type output struct {
-	Platform     string `json:"platform" jsonschema:"douyin, xiaohongshu, or wechat"`
-	DownloadURL  string `json:"download_url" jsonschema:"URL on the configured Video Saver, for immediate download."`
+	Platform     string `json:"platform" jsonschema:"douyin, xiaohongshu, hongguo, or wechat"`
+	DownloadURL  string `json:"download_url" jsonschema:"Video Saver or Hongguo share media URL, for immediate download."`
 	ExpiresInSec int    `json:"expires_in_seconds,omitempty" jsonschema:"Maximum lifetime for temporary links when known."`
 }
 
@@ -124,7 +126,7 @@ func (b *bridge) resolve(ctx context.Context, raw string) (output, error) {
 		return output{}, errors.New("Use download_video for YouTube and TikTok links.")
 	}
 	if u == "" {
-		return output{}, errors.New("Use a Douyin, Xiaohongshu, or WeChat Channels video share link.")
+		return output{}, errors.New("Use a Hongguo, Douyin, Xiaohongshu, or WeChat Channels video share link.")
 	}
 	select {
 	case b.inFlight <- struct{}{}:
@@ -137,6 +139,10 @@ func (b *bridge) resolve(ctx context.Context, raw string) (output, error) {
 	}
 	ctx, cancel := context.WithTimeout(ctx, 20*time.Second)
 	defer cancel()
+	if strings.HasPrefix(u, "https://novelquickapp.com/s/") {
+		clip, err := hongguo.Resolve(ctx, b.client, u)
+		return output{Platform: "hongguo", DownloadURL: clip}, err
+	}
 	body, _ := json.Marshal(map[string]string{"url": u})
 	req, e := http.NewRequestWithContext(ctx, "POST", b.api.ResolveReference(&url.URL{Path: "/api/resolve"}).String(), bytes.NewReader(body))
 	if e != nil {
@@ -271,7 +277,7 @@ func (b *bridge) server(dest string) *mcp.Server {
 	server := mcp.NewServer(&mcp.Implementation{Name: "video-saver", Version: version}, nil)
 	mcp.AddTool(server, &mcp.Tool{
 		Name:        "resolve_video",
-		Description: "Return a downloadable MP4 URL from a Douyin, Xiaohongshu or WeChat Channels share link. Use only for videos the user is authorized to save. This tool does not store a file.",
+		Description: "Return a downloadable MP4 URL from a Hongguo (红果, public share clip only), Douyin, Xiaohongshu or WeChat Channels share link. Use only for videos the user is authorized to save. This tool does not store a file.",
 		Annotations: &mcp.ToolAnnotations{ReadOnlyHint: true},
 	}, func(ctx context.Context, _ *mcp.CallToolRequest, in input) (*mcp.CallToolResult, output, error) {
 		out, err := b.resolve(ctx, in.ShareURL)
@@ -279,7 +285,7 @@ func (b *bridge) server(dest string) *mcp.Server {
 	})
 	mcp.AddTool(server, &mcp.Tool{
 		Name:        "download_video",
-		Description: "Download an authorized video from a YouTube, TikTok, Douyin, Xiaohongshu or WeChat Channels share link to the configured local Downloads directory. Maximum 512 MiB. Existing files are never overwritten.",
+		Description: "Download an authorized video from a Hongguo (红果, public share clip only), YouTube, TikTok, Douyin, Xiaohongshu or WeChat Channels share link to the configured local Downloads directory. Maximum 512 MiB. Existing files are never overwritten.",
 	}, func(ctx context.Context, _ *mcp.CallToolRequest, in input) (*mcp.CallToolResult, savedVideo, error) {
 		out, err := b.download(ctx, in.ShareURL, dest)
 		return nil, out, err

@@ -117,9 +117,9 @@ func home(w http.ResponseWriter, r *http.Request) {
   </style>
 </head>
 <body>
-  <h2>视频提取（抖音 / 小红书 / 微信视频号）</h2>
+  <h2>视频提取（抖音 / 小红书 / 微信视频号 / 红果分享片段）</h2>
   <!-- local-snapany-note -->
-  <textarea id="url" rows="4" placeholder="粘贴抖音 / 小红书 / 微信视频号分享链接..."></textarea>
+  <textarea id="url" rows="4" placeholder="粘贴抖音 / 小红书 / 微信视频号 / 红果的分享链接..."></textarea>
   <button id="btn" onclick="resolve()">预览</button>
   <video id="player" controls preload="metadata"></video>
   <div id="status"></div>
@@ -148,7 +148,7 @@ func home(w http.ResponseWriter, r *http.Request) {
           if (videoUrl.origin !== location.origin) throw new Error('unexpected video origin')
           player.src = videoUrl.href
           player.style.display = 'block'
-          const name = {douyin: '抖音', xiaohongshu: '小红书', wechat: '微信视频号'}[data.platform] || '视频'
+          const name = {hongguo: '红果分享片段', douyin: '抖音', xiaohongshu: '小红书', wechat: '微信视频号'}[data.platform] || '视频'
           setStatus('ok', '✓ ' + name + '解析成功 · ')
           const link = document.createElement('a')
           link.href = videoUrl.href
